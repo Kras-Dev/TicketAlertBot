@@ -50,44 +50,36 @@ async def main():
             await process_updates(updates, dp, bot)
             offset = updates[-1].update_id + 1
 
-        status = read_status(FILE_PATH)
         subscribers = get_subscribers(SUBSCRIBERS_FILE)
         info_requests = get_info_requests(REQUESTS_FILE)
 
-        driver = SeleniumDriver(headless=True)
-        try:
-            html = fetch_page(URL)
-            new_date = parse_date(html)
-            if not new_date:
-                logging.info("Дата не найдена на странице.")
-                return
+        html = fetch_page(URL)
+        new_date = parse_date(html)
+        print("new date", new_date)
+        if not new_date:
+            logging.info("Дата не найдена на странице.")
+            return
 
-            # Общая функция для проверки билетов
-            async def check_and_handle():
-                tickets_available = await asyncio.to_thread(driver.click_button_and_check, URL, BUTTON_XPATH)
-                save_status(FILE_PATH, new_date, tickets_available)
-                await notify_based_on_status(tickets_available, new_date, subscribers, info_requests, BOT_TOKEN)
-                return tickets_available
+        # Читаем предыдущую дату из файла (статус билетов не храним)
+        previous_status = read_status(FILE_PATH)
+        previous_date = previous_status.get("date") if previous_status else None
 
-            if not status:
-                await check_and_handle()
-                return
+        if previous_date != new_date:
+            # Дата изменилась - уведомляем ВСЕХ подписчиков
+            logging.info(f"Дата изменилась: {previous_date} -> {new_date}")
+            await notify_subscribers(subscribers, f"Новая дата билетов: {new_date} \n {URL}", BOT_TOKEN)
+            if info_requests:
+                await notify_info_requesters(info_requests, f"Новая дата: {new_date}", BOT_TOKEN)
+        elif info_requests:
+            # Дата не изменилась, но есть запросы info - уведомляем их
+            logging.info(f"Дата не изменилась: {new_date}, уведомляем info_requests")
+            await notify_info_requesters(info_requests, f"Текущая дата: {new_date} \n {URL}", BOT_TOKEN)
 
-            if status.get("date") == new_date:
-                if status.get("status"):
-                    await check_and_handle()
-                    return
-                else:
-                    if info_requests:
-                        await notify_info_requesters(info_requests, f"Билетов на {new_date} нет.", BOT_TOKEN)
-                    return
-
-            await check_and_handle()
-
-        finally:
-            driver.quit()
     finally:
         await bot.session.close()
+
+
+
 
 def run():
     asyncio.run(main())
